@@ -1,0 +1,380 @@
+rules_version = '2';
+service cloud.firestore {
+ match /databases/{database}/documents {
+  function signed(){return request.auth != null && request.auth.token.firebase.sign_in_provider == 'password';}
+  function profile(){return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;}
+  function schoolProfile(school){
+   return profile().schoolId == school ? profile() : get(/databases/$(database)/documents/schools/$(school)/schoolMemberships/$(request.auth.uid)).data;
+  }
+  function member(school){return signed() && schoolProfile(school).active == true;}
+  function admin(school){return member(school) && schoolProfile(school).role == 'admin';}
+  function classroom(school,cid){return get(/databases/$(database)/documents/schools/$(school)/classes/$(cid)).data;}
+  function classAfter(school,cid){return getAfter(/databases/$(database)/documents/schools/$(school)/classes/$(cid)).data;}
+  function classAccess(school,cid){return admin(school) || (member(school) && request.auth.uid in classroom(school,cid).teacherIds);}
+  function validName(value){return value is string && value.size()>0 && value.size()<=100 && value.matches('.*[^ ].*');}
+  function bootstrap(school){
+   return signed() && request.auth.token.get('email_verified', false) && !exists(/databases/$(database)/documents/users/$(request.auth.uid))
+    && !exists(/databases/$(database)/documents/schools/$(school))
+    && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.schoolId == school
+    && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin'
+    && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.active == true
+    && getAfter(/databases/$(database)/documents/schools/$(school)).data.ownerId == request.auth.uid
+    && getAfter(/databases/$(database)/documents/schools/$(school)).data.createdAt == request.time;
+  }
+  function owner(school){
+   return member(school) && get(/databases/$(database)/documents/schools/$(school)).data.ownerId == request.auth.uid;
+  }
+  function recipient(email){
+   return signed() && request.auth.token.get('email_verified', false)
+     && request.auth.token.email.lower() == email;
+  }
+  function liveInvite(i){
+   return i.status == 'pending' && (i.get('createdAt', null) is timestamp
+     ? i.createdAt + duration.value(7, 'd') > request.time
+     : i.expiresAt > request.time.toMillis());
+  }
+  match /schoolInvites/{inviteId} {
+   function issued(i){
+    return i.keys().hasOnly(['schoolId','schoolName','email','status','createdAt'])
+      && owner(i.schoolId) && i.schoolName == get(/databases/$(database)/documents/schools/$(i.schoolId)).data.name
+      && i.email is string && i.email.size() <= 254 && i.email == i.email.lower()
+      && i.email.matches('^[^ @]+@[^ @]+[.][^ @]+$')
+      && i.status == 'pending' && i.createdAt == request.time;
+   }
+   function transition(status){
+    return request.resource.data.status == status
+      && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']);
+   }
+   function accepted(){
+    let uid = request.auth.uid;
+    let path = /databases/$(database)/documents/users/$(uid);
+    return request.resource.data.status == 'accepted' && request.resource.data.acceptedBy == uid
+      && request.resource.data.acceptedAt == request.time
+      && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','acceptedBy','acceptedAt'])
+      && ((!exists(path) && getAfter(path).data.inviteId == inviteId)
+        || (exists(path) && freshMembership(resource.data.schoolId, uid, inviteId)));
+   }
+   allow read: if recipient(resource.data.email) || owner(resource.data.schoolId);
+   allow create: if issued(request.resource.data);
+   allow update: if (recipient(resource.data.email) && liveInvite(resource.data)
+      && (transition('declined') || accepted()))
+     || (owner(resource.data.schoolId) && ((resource.data.status == 'pending' && transition('cancelled'))
+       || (!liveInvite(resource.data) && request.resource.data.schoolId == resource.data.schoolId
+         && request.resource.data.email == resource.data.email && issued(request.resource.data))));
+  }
+  function freshMembership(school, uid, inviteId){
+   let path = /databases/$(database)/documents/schools/$(school)/schoolMemberships/$(uid);
+   return !exists(path) && getAfter(path).data.inviteId == inviteId;
+  }
+  function invitedProfile(uid, p){
+   let path = /databases/$(database)/documents/schoolInvites/$(p.inviteId);
+   let i = get(path).data;
+   return validName(p.name) && p.role == 'admin' && p.active == true
+     && p.email == i.email && recipient(i.email) && p.schoolId == i.schoolId && liveInvite(i)
+     && getAfter(path).data.status == 'accepted' && getAfter(path).data.acceptedBy == uid;
+  }
+  match /users/{uid} {
+   allow read: if signed() && (uid == request.auth.uid || admin(resource.data.schoolId));
+   allow create: if signed() && uid == request.auth.uid
+     && request.resource.data.keys().hasOnly(['name','schoolId','role','active'])
+     && validName(request.resource.data.name) && request.resource.data.schoolId is string
+     && bootstrap(request.resource.data.schoolId);
+   allow create: if signed() && uid == request.auth.uid && request.resource.data.keys().hasOnly(['inviteId','name','schoolId','email','role','active'])
+     && invitedProfile(uid, request.resource.data);
+   allow update: if signed() && uid != request.auth.uid && owner(resource.data.schoolId)
+     && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['active'])
+     && request.resource.data.active is bool;
+  }
+  match /{prefix=**}/schoolMemberships/{uid} {
+   allow list: if signed() && resource.data.uid == request.auth.uid;
+  }
+  match /schools/{school} {
+   allow read: if member(school);
+   allow create: if bootstrap(school)
+     && request.resource.data.keys().hasOnly(['name','ownerId','createdAt'])
+     && validName(request.resource.data.name);
+   allow update,delete: if false;
+   match /schoolMemberships/{uid} {
+    allow get: if signed() && (uid == request.auth.uid || admin(school));
+    allow list: if admin(school);
+    allow create: if signed() && uid == request.auth.uid && profile().schoolId != school
+      && request.resource.data.keys().hasOnly(['uid','inviteId','name','schoolId','schoolName','email','role','active'])
+      && request.resource.data.uid == uid && request.resource.data.schoolId == school
+      && request.resource.data.schoolName == get(/databases/$(database)/documents/schoolInvites/$(request.resource.data.inviteId)).data.schoolName
+      && invitedProfile(uid, request.resource.data);
+    allow update: if owner(school) && uid != request.auth.uid
+      && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['active'])
+      && request.resource.data.active is bool;
+   }
+   match /classes/{cid} {
+    function validClass(d){return d.keys().hasOnly(['name','shift','year','teacherIds','archived','activeExitCount','lastExitId','deleted','deletedAt','deletedBy'])
+      && validName(d.name) && d.shift in ['Manhã','Tarde','Noite','Integral']
+      && d.year is int && d.year>=2000 && d.year<=2100
+      && d.teacherIds is list && d.teacherIds.size()<=100 && d.archived is bool
+      && d.activeExitCount is int && d.activeExitCount>=0
+      && d.get('deleted',false) is bool
+      && (!d.get('deleted',false) || d.archived);}
+    function deletionChange(){
+      let d=request.resource.data;
+      let old=resource.data;
+      return (d.get('deleted',false)==old.get('deleted',false) && d.get('deletedAt',null)==old.get('deletedAt',null) && d.get('deletedBy',null)==old.get('deletedBy',null))
+        || (d.activeExitCount==0 && ((d.get('deleted',false) && !old.get('deleted',false) && d.deletedAt==request.time && d.deletedBy==request.auth.uid)
+          || (!d.get('deleted',false) && old.get('deleted',false) && d.deletedAt==null && d.deletedBy==null)));
+    }
+    function counterChange(){
+      let d=request.resource.data;
+      let old=resource.data;
+      let exitPath=/databases/$(database)/documents/schools/$(school)/exits/$(d.lastExitId);
+      let next=getAfter(exitPath).data;
+      return classAccess(school,cid) && !old.archived
+       && d.diff(old).affectedKeys().hasOnly(['activeExitCount','lastExitId'])
+       && next.classId == cid && next.updatedAt == request.time
+       && ((!exists(exitPath) && next.startedAt == request.time && next.endedAt == null && !next.cancelled
+          && d.activeExitCount == old.get('activeExitCount',0)+1)
+        || (exists(exitPath) && get(exitPath).data.endedAt == null && !get(exitPath).data.cancelled
+          && (next.endedAt != null || next.cancelled)
+          && d.activeExitCount == old.get('activeExitCount',0)-1));
+    }
+    allow read: if admin(school) || (member(school) && request.auth.uid in resource.data.teacherIds);
+    allow create: if admin(school) && validClass(request.resource.data)
+      && !request.resource.data.get('deleted',false) && request.resource.data.get('deletedAt',null)==null && request.resource.data.get('deletedBy',null)==null
+      && !request.resource.data.archived && request.resource.data.activeExitCount == 0 && request.resource.data.lastExitId == null;
+    allow update: if validClass(request.resource.data) && (
+      (admin(school) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','shift','year','teacherIds','archived','activeExitCount','lastExitId','deleted','deletedAt','deletedBy'])
+       && deletionChange() && request.resource.data.activeExitCount == resource.data.get('activeExitCount',0) && request.resource.data.lastExitId == resource.data.get('lastExitId',null)
+       && (!request.resource.data.archived || request.resource.data.activeExitCount == 0)) || counterChange());
+    allow delete: if false;
+   }
+   function hashKey(value){return hashing.sha256(value.toUtf8()).toHexString().lower();}
+   function canonical(kind, key, actual){
+     let alias=/databases/$(database)/documents/schools/$(school)/recordAliases/$(kind + '-' + key);
+     return exists(/databases/$(database)/documents/schools/$(school)/integrity/ready) && (exists(alias) ? actual == get(alias).data.recordId : actual == key);
+   }
+   match /integrity/ready {
+     allow create: if bootstrap(school);
+   }
+   match /creationRates/{uid} {
+     function validRate(d){
+       return d.keys().hasOnly(['kind','recordId','startedAt','updatedAt','count'])
+        && d.kind in ['arrivals','departures','attendanceSessions'] && d.recordId is string
+        && d.updatedAt==request.time && d.count is int && d.count>=1 && d.count<=120;
+     }
+     allow get: if member(school) && (request.auth.uid==uid || admin(school));
+     allow list: if admin(school);
+     allow create: if member(school) && request.auth.uid==uid && validRate(request.resource.data)
+       && request.resource.data.count==1 && request.resource.data.startedAt==request.time;
+     allow update: if member(school) && request.auth.uid==uid && validRate(request.resource.data)
+       && ((request.resource.data.count==resource.data.count+1 && request.resource.data.startedAt==resource.data.startedAt)
+        || (request.time>=resource.data.startedAt+duration.value(1,'m') && request.resource.data.count==1 && request.resource.data.startedAt==request.time));
+   }
+   function counted(kind,id){
+     let path=/databases/$(database)/documents/schools/$(school)/creationRates/$(request.auth.uid);
+     let next=getAfter(path).data;
+     return next.kind==kind && next.recordId==id && next.updatedAt==request.time
+       && (!exists(path) || get(path).data.updatedAt!=request.time);
+   }
+   match /recordAliases/{key} { allow get: if member(school); }
+   function two(n){return (n < 10 ? '0' : '') + string(n);}
+   function dayKey(t){return string(t.year())+'-'+two(t.month())+'-'+two(t.day());}
+   function validDay(s){
+     let parts=s.split('-');
+     return s.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}') && dayKey(timestamp.date(int(parts[0]),int(parts[1]),int(parts[2])))==s;
+   }
+   function movement(kind,id,d,t,timePart){
+     // Recife used daylight saving time in parts of 2000–2002.
+     let millis=t.toMillis();
+     let summer=millis<951616800000 || (millis>=970974000000 && millis<971575200000)
+       || (millis>=1003028400000 && millis<1013911200000);
+     let local=t-duration.value(summer ? 2 : 3,'h');
+     let reason=d.reason.trim().replace('\\s+', ' ').lower();
+     return d.date==dayKey(local) && canonical(kind,hashKey(d.classId+'/'+d.studentId+'/'+d.date+'/'+timePart+reason),id);
+   }
+   match /arrivals/{arrivalId} {
+    allow get: if member(school) && (!exists(/databases/$(database)/documents/schools/$(school)/arrivals/$(arrivalId)) || classAccess(school,resource.data.classId));
+    allow list: if admin(school) || classAccess(school,resource.data.classId);
+    allow create: if member(school)
+      && counted('arrivals',arrivalId) && movement('arrivals',arrivalId,request.resource.data,request.resource.data.enteredAt,'')
+      && request.resource.data.keys().hasOnly(['studentId','studentName','classId','className','enteredAt','date','reason','recordedBy','recordedAt'])
+      && classAccess(school,request.resource.data.classId)
+      && !classroom(school,request.resource.data.classId).archived && !classroom(school,request.resource.data.classId).get('deleted',false)
+      && get(/databases/$(database)/documents/schools/$(school)/students/$(request.resource.data.studentId)).data.classId==request.resource.data.classId
+      && get(/databases/$(database)/documents/schools/$(school)/students/$(request.resource.data.studentId)).data.active==true
+      && request.resource.data.studentName==get(/databases/$(database)/documents/schools/$(school)/students/$(request.resource.data.studentId)).data.name
+      && request.resource.data.className==classroom(school,request.resource.data.classId).name
+      && request.resource.data.enteredAt is timestamp && request.resource.data.enteredAt<=request.time && request.resource.data.enteredAt>=timestamp.date(2000,1,1)
+      && request.resource.data.date is string && request.resource.data.date.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')
+      && request.resource.data.reason is string && request.resource.data.reason.size()<=100
+      && request.resource.data.recordedBy==request.auth.uid && request.resource.data.recordedAt==request.time;
+    allow update,delete: if false;
+   }
+   match /departures/{departureId} {
+    allow get: if member(school) && (!exists(/databases/$(database)/documents/schools/$(school)/departures/$(departureId)) || classAccess(school,resource.data.classId));
+    allow list: if admin(school) || classAccess(school,resource.data.classId);
+    allow create: if member(school)
+      && counted('departures',departureId) && movement('departures',departureId,request.resource.data,request.resource.data.departedAt,string(request.resource.data.departedAt.toMillis())+'/')
+      && request.resource.data.keys().hasOnly(['studentId','studentName','classId','className','departedAt','date','reason','recordedBy','recordedAt'])
+      && classAccess(school,request.resource.data.classId)
+      && !classroom(school,request.resource.data.classId).archived && !classroom(school,request.resource.data.classId).get('deleted',false)
+      && get(/databases/$(database)/documents/schools/$(school)/students/$(request.resource.data.studentId)).data.classId==request.resource.data.classId
+      && get(/databases/$(database)/documents/schools/$(school)/students/$(request.resource.data.studentId)).data.active==true
+      && request.resource.data.studentName==get(/databases/$(database)/documents/schools/$(school)/students/$(request.resource.data.studentId)).data.name
+      && request.resource.data.className==classroom(school,request.resource.data.classId).name
+      && request.resource.data.departedAt is timestamp && request.resource.data.departedAt<=request.time && request.resource.data.departedAt>=timestamp.date(2000,1,1)
+      && request.resource.data.date is string && request.resource.data.date.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')
+      && request.resource.data.reason is string && request.resource.data.reason.size()>0 && request.resource.data.reason.size()<=100
+      && request.resource.data.recordedBy==request.auth.uid && request.resource.data.recordedAt==request.time;
+    allow update,delete: if false;
+   }
+   match /attendanceSessions/{sessionId} {
+    function validSession(d){return d.keys().hasOnly(['classId','className','date','lessonCount','createdBy','createdAt'])
+      && d.classId is string && validName(d.className) && classroom(school,d.classId).name==d.className
+      && !classroom(school,d.classId).archived && !classroom(school,d.classId).get('deleted',false)
+      && d.date is string && d.date.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')
+      && d.lessonCount is int && d.lessonCount>=1 && d.lessonCount<=20
+      && d.createdBy==request.auth.uid && d.createdAt==request.time
+      && classAccess(school,d.classId);}
+    allow get: if member(school)
+      && (!exists(/databases/$(database)/documents/schools/$(school)/attendanceSessions/$(sessionId))
+        || admin(school) || classAccess(school,resource.data.classId));
+    allow list: if admin(school) || classAccess(school,resource.data.classId);
+    allow create: if member(school) && counted('attendanceSessions',sessionId) && validSession(request.resource.data) && validDay(request.resource.data.date)
+      && canonical('attendanceSessions',hashKey(request.resource.data.classId+'/'+request.resource.data.date),sessionId);
+    allow update,delete: if false;
+   }
+   match /attendanceRecords/{recordId} {
+    function validRecord(d){let session= get(/databases/$(database)/documents/schools/$(school)/attendanceSessions/$(d.sessionId)).data;
+      let student=get(/databases/$(database)/documents/schools/$(school)/students/$(d.studentId)).data;
+      return d.keys().hasOnly(['sessionId','classId','date','lesson','studentId','studentName','status','recordedBy','recordedAt'])
+       && d.sessionId is string && d.classId is string && d.date is string && d.date.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')
+       && d.lesson is int && d.lesson>=1 && d.lesson<=session.lessonCount
+       && session.classId==d.classId && session.date==d.date
+       && d.studentId is string && student.active==true && student.classId==d.classId
+       && validName(d.studentName) && d.status in ['present','absent','justified']
+       && d.recordedBy==request.auth.uid && d.recordedAt==request.time
+       && classAccess(school,d.classId) && !classroom(school,d.classId).archived
+       && !classroom(school,d.classId).get('deleted',false);}
+    allow get: if member(school)
+      && (!exists(/databases/$(database)/documents/schools/$(school)/attendanceRecords/$(recordId))
+        || admin(school) || classAccess(school,resource.data.classId));
+    allow list: if admin(school) || classAccess(school,resource.data.classId);
+    function recordKey(d){return hashKey(d.sessionId+'/'+string(d.lesson)+'/'+d.studentId);}
+    function eventId(d){return string(d.recordedAt.toMillis())+'-'+string(d.recordedAt.nanos());}
+    function auditPath(d){return /databases/$(database)/documents/schools/$(school)/attendanceRecords/$(recordId)/audit/$(eventId(d));}
+    function audited(status){
+     let path=auditPath(resource.data);
+     return exists(/databases/$(database)/documents/schools/$(school)/integrity/ready) && !exists(path) && getAfter(path).data.afterStatus==status;
+    }
+    match /audit/{aid} {
+     function validEvent(e){
+       let path=/databases/$(database)/documents/schools/$(school)/attendanceRecords/$(recordId);
+       let old=get(path).data;
+       return aid==eventId(old) && e.keys().hasOnly(['actor','at','reason','before','afterStatus'])
+         && e.before==old && e.actor==request.auth.uid && e.at==request.time
+         && e.reason is string && e.reason.trim().size()>0 && e.reason.size()<=300
+         && (existsAfter(path) ? (getAfter(path).data.recordedAt==request.time && getAfter(path).data.status==e.afterStatus && old.status!=e.afterStatus) : e.afterStatus==null);
+     }
+     allow create: if member(school) && validEvent(request.resource.data);
+     allow read: if admin(school);
+    }
+    allow create: if member(school) && validRecord(request.resource.data) && canonical('attendanceRecords',recordKey(request.resource.data),recordId)
+      && request.resource.data.studentName==get(/databases/$(database)/documents/schools/$(school)/students/$(request.resource.data.studentId)).data.name;
+    allow update: if member(school) && audited(request.resource.data.status) && validRecord(request.resource.data)
+      && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','recordedBy','recordedAt'])
+      && request.resource.data.sessionId==resource.data.sessionId
+      && request.resource.data.classId==resource.data.classId
+      && request.resource.data.date==resource.data.date
+      && request.resource.data.lesson==resource.data.lesson
+      && request.resource.data.studentId==resource.data.studentId
+      && request.resource.data.studentName==resource.data.studentName;
+    allow delete: if member(school) && audited(null) && classAccess(school,resource.data.classId)
+      && exists(/databases/$(database)/documents/schools/$(school)/attendanceSessions/$(resource.data.sessionId))
+      && get(/databases/$(database)/documents/schools/$(school)/attendanceSessions/$(resource.data.sessionId)).data.classId==resource.data.classId
+      && !classroom(school,resource.data.classId).archived
+      && !classroom(school,resource.data.classId).get('deleted',false);
+   }
+   match /students/{sid} {
+    function validStudent(d){return d.keys().hasOnly(['name','classId','active','activeExitId']) && validName(d.name) && d.classId is string && d.active is bool;}
+    function lockChange(){
+      let d=request.resource.data;
+      let old=resource.data;
+      let eid=old.activeExitId == null ? d.activeExitId : old.activeExitId;
+      let exitPath=/databases/$(database)/documents/schools/$(school)/exits/$(eid);
+      let next=getAfter(exitPath).data;
+      return classAccess(school,old.classId) && old.active
+       && d.diff(old).affectedKeys().hasOnly(['activeExitId'])
+       && next.studentId == sid && next.classId == old.classId && next.updatedAt == request.time
+       && ((old.activeExitId == null && d.activeExitId is string && !exists(exitPath)
+          && !classAfter(school,old.classId).archived && next.startedAt == request.time && next.endedAt == null && !next.cancelled)
+        || (old.activeExitId != null && d.activeExitId == null && exists(exitPath)
+          && get(exitPath).data.endedAt == null && !get(exitPath).data.cancelled && (next.endedAt != null || next.cancelled)));
+    }
+    allow read: if admin(school) || classAccess(school,resource.data.classId);
+    allow create: if admin(school) && validStudent(request.resource.data)
+     && request.resource.data.active && request.resource.data.activeExitId == null && !classroom(school,request.resource.data.classId).archived;
+    allow update: if validStudent(request.resource.data) && (
+      (admin(school) && resource.data.activeExitId == null && request.resource.data.activeExitId == null
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','classId','active'])
+        && (request.resource.data.classId == resource.data.classId || !classroom(school,request.resource.data.classId).archived))
+      || lockChange());
+    allow delete: if false;
+   }
+   match /exits/{eid} {
+    function validExit(d){return d.keys().hasOnly(['studentId','studentName','classId','className','reason','startedAt','endedAt','cancelled','createdBy','updatedBy','updatedAt','lastAuditId'])
+      && d.studentId is string && d.classId is string && validName(d.studentName) && validName(d.className)
+      && d.reason in ['bathroom','water','office','snack'] && d.startedAt is timestamp && d.startedAt<=request.time
+      && (d.endedAt == null || (d.endedAt is timestamp && d.endedAt>=d.startedAt && d.endedAt<=request.time))
+      && d.cancelled is bool && d.updatedBy == request.auth.uid && d.updatedAt == request.time;}
+    function startExit(){
+      let d=request.resource.data;
+      let studentPath=/databases/$(database)/documents/schools/$(school)/students/$(d.studentId);
+      let student=get(studentPath).data;
+      let c=classroom(school,d.classId);
+      let next=classAfter(school,d.classId);
+      return classAccess(school,d.classId) && !c.archived && student.active && student.activeExitId == null
+       && student.classId == d.classId && student.name == d.studentName && c.name == d.className
+       && d.startedAt == request.time && d.endedAt == null && !d.cancelled && d.createdBy == request.auth.uid && d.lastAuditId == null
+       && getAfter(studentPath).data.activeExitId == eid
+       && next.lastExitId == eid && next.activeExitCount == c.get('activeExitCount',0)+1;
+    }
+    function closeLinks(){
+      let old=resource.data;
+      let next=request.resource.data;
+      let c=classroom(school,old.classId);
+      let after=classAfter(school,old.classId);
+      let studentPath=/databases/$(database)/documents/schools/$(school)/students/$(old.studentId);
+      return old.endedAt != null ? after.activeExitCount == c.activeExitCount :
+       (get(studentPath).data.activeExitId == eid && getAfter(studentPath).data.activeExitId == null
+        && after.lastExitId == eid && after.activeExitCount == c.activeExitCount-1);
+    }
+    function auditedChange(){
+      let d=request.resource.data;
+      let old=resource.data;
+      let path=/databases/$(database)/documents/schools/$(school)/exits/$(eid)/audit/$(d.lastAuditId);
+      let audit=getAfter(path).data;
+      return d.lastAuditId is string && !exists(path) && audit.actorId == request.auth.uid && audit.at == request.time
+       && ((audit.action == 'endExit' && old.endedAt == null && d.endedAt == request.time && d.startedAt == old.startedAt && !d.cancelled)
+        || (admin(school) && ((audit.action == 'correctExit' && d.endedAt != null && !d.cancelled)
+          || (audit.action == 'cancelExit' && d.cancelled && d.startedAt == old.startedAt && d.endedAt == old.endedAt))));
+    }
+    allow read: if admin(school) || classAccess(school,resource.data.classId);
+    allow create: if validExit(request.resource.data) && startExit();
+    allow update: if classAccess(school,resource.data.classId) && !resource.data.cancelled && validExit(request.resource.data)
+      && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['startedAt','endedAt','cancelled','updatedBy','updatedAt','lastAuditId'])
+      && closeLinks() && auditedChange();
+    allow delete: if false;
+    match /audit/{auditId} {
+     allow read: if admin(school);
+     allow create: if signed()
+      && request.resource.data.keys().hasOnly(['action','actorId','actorName','at','note','before','after'])
+      && request.resource.data.actorId == request.auth.uid && request.resource.data.actorName == schoolProfile(school).name
+      && request.resource.data.at == request.time && request.resource.data.note is string && request.resource.data.note.size()>0 && request.resource.data.note.size()<=500
+      && request.resource.data.before == get(/databases/$(database)/documents/schools/$(school)/exits/$(eid)).data
+      && request.resource.data.after == getAfter(/databases/$(database)/documents/schools/$(school)/exits/$(eid)).data
+      && request.resource.data.after.lastAuditId == auditId && request.resource.data.after.updatedAt == request.time
+      && request.resource.data.before != request.resource.data.after;
+     allow update,delete: if false;
+    }
+   }
+  }
+ }
+}

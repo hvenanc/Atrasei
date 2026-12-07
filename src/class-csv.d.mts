@@ -1,0 +1,11 @@
+export type ClassInput = {name:string; shift:string; year:number};
+export type ClassRow = ClassInput & {line:number; error:string};
+export const MAX_CLASSES:number;
+export const SHIFTS:string[];
+export function classKey(row:ClassInput):string;
+export function classImportId(row:ClassInput):Promise<string>;
+export function validateClass(row:ClassInput):ClassInput & {error:string};
+export function validateClassBatch(rows:unknown):ClassInput[];
+export function parseClassList(text:string,shift:string,year:number):ClassRow[];
+export function parseClassCsv(text:string):ClassRow[];
+export function previewClasses(rows:ClassRow[],existing:ClassInput[]):(ClassRow & {status:string})[];
