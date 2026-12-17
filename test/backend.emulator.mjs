@@ -649,3 +649,24 @@ test("índice preserva a chamada legada e o limite impede novas criações", asy
   await rate.set({ startedAt: new Date(), updatedAt: new Date(), count: 120 });
   await assert.rejects(call("startAttendance", { classId: "a", date: "2026-04-21", lessonCount: 1 }));
 });
+
+test("edição de nome preserva turma e situação de aluno inativo", async () => {
+  const { data: student } = await call("saveStudent", {
+    name: "Nome original",
+    classId: "b",
+  });
+  await call("archiveStudent", { id: student.id, active: false });
+  await call("saveStudent", { id: student.id, name: "  Nome atualizado  " });
+
+  const saved = await db.doc(`schools/test-school/students/${student.id}`).get();
+  assert.deepEqual(saved.data(), {
+    name: "Nome atualizado",
+    classId: "b",
+    active: false,
+    activeExitId: null,
+  });
+  await assert.rejects(
+    call("startExit", { studentId: student.id, reason: "water" }),
+    /Aluno indisponível/,
+  );
+});

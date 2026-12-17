@@ -28,7 +28,7 @@ import { demoAction, demoProfile, loadDemo } from "./demo";
 import type { Profile, Data, Audit } from "./types";
 export { friendly } from "./errors.mjs";
 import { friendly } from "./errors.mjs";
-export function useSchool(periodStart: string, periodEnd: string, page: string, selectedClass: string) {
+export function useSchool(periodStart: string, periodEnd: string, page: string, selectedClass: string, attendanceDate: string, attendanceReport: boolean) {
   const [demo, setDemo] = useState(false),
     [profile, setProfile] = useState<Profile | null>(null),
     [loading, setLoading] = useState(configured),
@@ -291,7 +291,7 @@ export function useSchool(periodStart: string, periodEnd: string, page: string, 
   const [pageCount, setPageCount] = useState(1);
   const [moreMovements, setMoreMovements] = useState(false);
   const [movementsLoading, setMovementsLoading] = useState(false);
-  useEffect(() => setPageCount(1), [profile, periodStart, periodEnd]);
+  useEffect(() => setPageCount(1), [profile, periodStart, periodEnd, attendanceReport]);
   useEffect(() => {
     if (!profile || demo || !db) return;
     const stops: (() => void)[] = [];
@@ -300,7 +300,7 @@ export function useSchool(periodStart: string, periodEnd: string, page: string, 
     const more = new Set<string>();
     setMoreMovements(false);
     const classes = profile.role === "admin" ? [""] : classIds.split(",").filter(Boolean);
-    for (const kind of ["arrivals", "departures"] as const) {
+    for (const kind of (attendanceReport ? ["attendanceRecords"] as const : ["arrivals", "departures"] as const)) {
       const groups = new Map<string, any[]>();
       setData(d => ({ ...d, [kind]: [] }));
       for (const cid of classes) {
@@ -327,7 +327,25 @@ export function useSchool(periodStart: string, periodEnd: string, page: string, 
     }
     setMovementsLoading(pending.size > 0);
     return () => { disposed = true; stops.forEach(stop => stop()); };
-  }, [profile, demo, classIds, periodStart, periodEnd, pageCount]);
+  }, [profile, demo, classIds, periodStart, periodEnd, pageCount, attendanceReport]);
+
+  const attendanceScope = JSON.stringify([profile?.schoolId, selectedClass, attendanceDate]);
+  const [loadedAttendance, setLoadedAttendance] = useState("");
+  useEffect(() => {
+    setLoadedAttendance("");
+    if (!db || !profile || demo || page !== "Frequência" || !selectedClass || !attendanceDate) return;
+    const database = db;
+    const received = new Set<string>();
+    const stops = (["attendanceSessions", "attendanceRecords"] as const).map(kind => {
+      const base = collection(database, "schools", profile.schoolId, kind);
+      return onSnapshot(query(base, where("classId", "==", selectedClass), where("date", "==", attendanceDate)), snap => {
+        setData(current => ({ ...current, [kind]: snap.docs.map(row => ({ ...normalize(row.data()), id: row.id })) }));
+        received.add(kind);
+        if (received.size === 2) setLoadedAttendance(attendanceScope);
+      }, error => setError(friendly(error)));
+    });
+    return () => stops.forEach(stop => stop());
+  }, [profile, demo, page, selectedClass, attendanceDate, attendanceScope]);
 
   const [studentCount, setStudentCount] = useState<number | null>(null);
   const [classCounts, setClassCounts] = useState<Record<string, number>>({});
@@ -384,7 +402,7 @@ export function useSchool(periodStart: string, periodEnd: string, page: string, 
         }, e => setError(friendly(e))));
       } while (cursor);
     }
-    if (selectedClass && ["Chegadas", "Saídas", "Turmas"].includes(page))
+    if (selectedClass && ["Chegadas", "Saídas", "Turmas", "Frequência"].includes(page))
       void load(selectedClass).catch(e => { if (!disposed) setError(friendly(e)); });
     return () => { disposed = true; stops.forEach(stop => stop()); };
   }, [profile, demo, selectedClass, page, rosterRevision]);
@@ -392,7 +410,7 @@ export function useSchool(periodStart: string, periodEnd: string, page: string, 
     if (demo) return demoAction(name, payload);
     if (!db || !auth?.currentUser) throw userError("Entre para continuar.");
     const result = await firestoreAction(db, auth.currentUser.uid, name, payload, profile?.additional ? profile.schoolId : undefined);
-    if (["saveStudent", "importStudents"].includes(name)) refreshCounts(n => n + 1);
+    if (["saveStudent", "archiveStudent", "importStudents"].includes(name)) refreshCounts(n => n + 1);
     return result;
   };
   const login = async (email: string, password: string) => {
@@ -450,6 +468,7 @@ export function useSchool(periodStart: string, periodEnd: string, page: string, 
     return s.docs.map((d) => ({ id: d.id, ...normalize(d.data()) }) as Audit);
   };
   return {
+    attendanceLoading: !demo && !!selectedClass && !!attendanceDate && loadedAttendance !== attendanceScope,
     studentCount: demo ? data.students.filter(student => student.active).length : studentCount,
     classCounts: demo ? Object.fromEntries(data.classes.map(c => [c.id, data.students.filter(s => s.classId === c.id && s.active).length])) : classCounts,
     highActivity: !demo && highActivity,
