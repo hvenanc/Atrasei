@@ -422,7 +422,7 @@ export async function demoAction(action: string, p: Record<string, any>) {
     }
     if (action === "archiveStudent") {
       const s = student();
-      if (s.activeExitId) throw userError("Registre o retorno antes de arquivar.");
+      if (s.activeExitId) throw userError("Registre o retorno antes de alterar a situação do aluno.");
       s.active = p.active;
     }
     if (action === "startExit") {

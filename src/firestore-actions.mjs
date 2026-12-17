@@ -473,13 +473,13 @@ export async function firestoreAction(db, uid, action, p = {}, additionalSchool)
     if (action === "saveStudent") {
       admin();
       const name = text(p.name);
-      const c = await getClass(p.classId);
-      if (c.data().archived) throw userError("Selecione uma turma ativa.");
       const target = p.id
         ? ref("students", p.id)
         : doc(collection(db, root, "students"));
       const old = await tx.get(target);
       if (p.id && !old.exists()) throw userError("Aluno não encontrado.");
+      const c = await getClass(p.classId ?? old.data()?.classId);
+      if (c.data().archived) throw userError("Selecione uma turma ativa.");
       if (old.data()?.activeExitId)
         throw userError("Registre o retorno antes de editar o aluno.");
       tx.set(target, {
@@ -495,7 +495,7 @@ export async function firestoreAction(db, uid, action, p = {}, additionalSchool)
       const s = await tx.get(ref("students", p.id));
       if (!s.exists()) throw userError("Aluno não encontrado.");
       if (s.data().activeExitId)
-        throw userError("Registre o retorno antes de arquivar.");
+        throw userError("Registre o retorno antes de alterar a situação do aluno.");
       tx.update(s.ref, { active: !!p.active });
       return { ok: true };
     }
