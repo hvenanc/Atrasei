@@ -13,6 +13,7 @@
     "test:integration": "firebase emulators:exec --project demo-presenca --only auth,firestore 'node --test --test-isolation=none test/security.emulator.mjs test/backend.emulator.mjs test/participants.emulator.mjs'"
   },
   "dependencies": {
+    "exceljs": "^4.4.0",
     "firebase": "^13.4.0",
     "lucide-react": "^1.88.0",
     "react": "^19.3.1",

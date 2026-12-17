@@ -1,0 +1,17 @@
+node_modules/
+dist/
+.env
+.env.local
+.env.*.local
+*.log
+.firebase/
+functions/node_modules/
+service-account*.json
+*.tsbuildinfo
+.vercel/
+
+*.zip
+preview*.png
+functions/.env*
+functions/.secret*
+!functions/.env.example

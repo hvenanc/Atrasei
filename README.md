@@ -32,13 +32,15 @@ Em **Turmas → Importar alunos em lote**, escolha a turma de destino e cole um 
 
 Em **Saídas**, selecione turma e aluno e informe data, hora e motivo da saída fora do horário regular. O sistema não possui uma grade de horários; esse enquadramento é informado pela coordenação. Os registros ficam na coleção `departures`, separados das saídas temporárias de sala.
 
-Chegadas e saídas abrem automaticamente a janela de impressão após a gravação. Escolha papel de **58 mm** ou **80 mm** no formulário e configure a mesma largura no driver da impressora, sem cabeçalhos e rodapés do navegador. O comprovante contém escola, estudante, turma, data e hora, motivo do atraso ou da saída, responsável pelo registro e identificador. Cancelar a impressão preserva o registro. Use a lista ou **Reimprimir último comprovante** para imprimir novamente.
+Depois de registrar uma chegada ou saída, use **Imprimir** na linha do registro. Acima da tabela, selecione papel de **58 mm** ou **80 mm** e configure a mesma largura no driver da impressora, sem cabeçalhos e rodapés do navegador. O comprovante contém escola, estudante, turma, data e hora, motivo do atraso ou da saída, responsável pelo registro e identificador.
 
 Em **Relatórios**, filtre chegadas, saídas ou ambas; a impressão do relatório e o download de texto respeitam os filtros. Para disponibilizar a funcionalidade em produção, publique também o arquivo `firestore.rules` atualizado no projeto de destino. Testes de integração: `npm run test:integration`.
 
+Em **Relatórios → Baixar Excel**, gere um arquivo `.xlsx` com os mesmos filtros e a mesma ordenação da tela. Se houver mais páginas, carregue os registros restantes para habilitar o download. A aba **Movimentações** contém a tabela `Movimentacoes` com os registros, identificadores e horários locais e UTC. A aba **Emissão** identifica a escola, o responsável e os filtros aplicados. Para armazenar o relatório no OneDrive, envie o arquivo baixado à pasta desejada.
+
 ## Aparência
 
-Use o botão de tema no topo ou na tela de login para alternar entre modo claro e escuro. A preferência é salva neste navegador; sem uma escolha salva, o aplicativo acompanha o tema do sistema. Os relatórios impressos permanecem em fundo branco. O formulário permite escolher o papel térmico antes da confirmação e reimprimir comprovantes pela tabela.
+Use o botão de tema no topo ou na tela de login para alternar entre modo claro e escuro. A preferência é salva neste navegador; sem uma escolha salva, o aplicativo acompanha o tema do sistema. Os relatórios impressos permanecem em fundo branco.
 
 ## Publicação e serviços antigos
 

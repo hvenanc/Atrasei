@@ -1,0 +1,10 @@
+node_modules
+functions
+scripts
+test
+.firebase
+dist
+.env*
+*.log
+*.tsbuildinfo
+preview*.png

@@ -183,8 +183,8 @@ export default function ImportStudents({
         </div>
       )}
       {reading && (
-        <p className="form-intro">
-          <LoaderCircle size={16} className="spin" /> Lendo arquivo…
+        <p role="status">
+          <LoaderCircle size={16} className="spin" aria-hidden="true" /> Lendo arquivo…
         </p>
       )}
       {!!preview.length && (
