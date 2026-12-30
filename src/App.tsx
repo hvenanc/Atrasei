@@ -146,22 +146,22 @@ export default function App() {
   const reportUnavailable = !!periodError || s.moreMovements || s.movementsLoading;
   async function exportExcel() {
     if (reportUnavailable || busy || !s.profile) return;
-    const { schoolId, name } = s.profile;
+    const { name } = s.profile;
     const generatedAt = Date.now();
     try {
-      const { movementWorkbook } = await import("./movement-xlsx.mjs");
+      const { movementWorkbook, movementFilename } = await import("./movement-xlsx.mjs");
       const workbook = await movementWorkbook({
-        records,
+        records: records.map(({ id, kind, enteredAt, studentName, className, reason, recordedAt }) => ({
+          id, kind, enteredAt, studentName, className, reason, recordedAt,
+        })),
         schoolName: s.schoolName,
-        schoolId,
         author: name,
         generatedAt,
         demo: s.demo,
         filters: {
           from,
           to,
-          classId: group,
-          className: s.data.classes.find(c => c.id === group)?.name || group,
+          className: s.data.classes.find(c => c.id === group)?.name || (group ? "Turma indisponível" : ""),
           search: search.trim(),
           kind: movement,
           order,
@@ -172,7 +172,7 @@ export default function App() {
       }));
       const link = document.createElement("a");
       link.href = url;
-      link.download = `movimentacoes-${new Date(generatedAt).toISOString().replace(/[:.]/g, "-")}.xlsx`;
+      link.download = movementFilename(generatedAt);
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch {

@@ -36,7 +36,7 @@ Depois de registrar uma chegada ou saída, use **Imprimir** na linha do registro
 
 Em **Relatórios**, filtre chegadas, saídas ou ambas; a impressão do relatório e o download de texto respeitam os filtros. Para disponibilizar a funcionalidade em produção, publique também o arquivo `firestore.rules` atualizado no projeto de destino. Testes de integração: `npm run test:integration`.
 
-Em **Relatórios → Baixar Excel**, gere um arquivo `.xlsx` com os mesmos filtros e a mesma ordenação da tela. Se houver mais páginas, carregue os registros restantes para habilitar o download. A aba **Movimentações** contém a tabela `Movimentacoes` com os registros, identificadores e horários locais e UTC. A aba **Emissão** identifica a escola, o responsável e os filtros aplicados. Para armazenar o relatório no OneDrive, envie o arquivo baixado à pasta desejada.
+Em **Relatórios → Baixar Excel**, gere um arquivo `.xlsx` com os mesmos filtros e a mesma ordenação da tela. Se houver mais páginas, carregue os registros restantes para habilitar o download. A aba **Movimentações** contém a tabela `Movimentacoes` com os registros, seus respectivos IDs e horários de Brasília (`America/Sao_Paulo`) no formato `DD/MM/AAAA HH:mm:ss`. A aba **Emissão** identifica a escola, o responsável e os filtros aplicados. As duas abas são protegidas contra edição e os filtros da tabela permanecem disponíveis. Para armazenar o relatório no OneDrive, envie o arquivo baixado à pasta desejada.
 
 ## Aparência
 
@@ -56,7 +56,7 @@ O cadastro valida os requisitos e a confirmação da senha. O login preserva ace
 
 Publique as alterações com `npx firebase deploy --only firestore:rules --project SEU_PROJECT_ID` e publique o frontend atualizado. A alteração dos arquivos locais não modifica a política nem as regras do projeto remoto.
 
-Datas e horas usam `DD/MM/AAAA HH:mm`, em formato de 24 horas, no fuso `America/Recife` (horário de Brasília, UTC−3), inclusive em filtros, relatórios e comprovantes. O armazenamento mantém timestamps e chaves ISO para ordenação.
+Datas e horas usam `DD/MM/AAAA HH:mm`, em formato de 24 horas, no fuso `America/Recife` (horário de Brasília, UTC−3), inclusive em filtros e comprovantes, com a exceção do Excel descrita acima. O armazenamento mantém timestamps e chaves ISO para ordenação.
 
 ## Participantes e convites no app
 

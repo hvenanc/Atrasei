@@ -1,9 +1,8 @@
 import type { ReceiptRecord } from "./receipt.mjs";
 
 export function movementWorkbook(input: {
-  records: ReceiptRecord[];
+  records: Pick<ReceiptRecord, "id" | "kind" | "enteredAt" | "studentName" | "className" | "reason" | "recordedAt">[];
   schoolName: string;
-  schoolId: string;
   author: string;
   generatedAt: number;
   demo: boolean;
@@ -11,9 +10,10 @@ export function movementWorkbook(input: {
     from: string;
     to: string;
     className: string;
-    classId: string;
     search: string;
     kind: string;
     order: string;
   };
 }): Promise<ArrayBuffer>;
+
+export function movementFilename(value: number): string;
